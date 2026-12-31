@@ -35,7 +35,7 @@ export interface Produced {
 /** Mengunduh dan mengolah satu item sampai siap disimpan. */
 export async function produce(
   item: MediaItem,
-  imageSize: Quality,
+  image: { size: Quality; sharpen: boolean },
   signal: AbortSignal,
   report: (progress: Progress) => void
 ): Promise<Produced> {
@@ -48,7 +48,14 @@ export async function produce(
   let { detail } = item
   if (type.startsWith('image/')) {
     report({ label: 'Menyiapkan gambar', ratio: null })
-    ;({ blob, detail } = await fitImage(blob, imageSize))
+    const sharpen: OnProgress = ratio =>
+      report({ label: 'Mempertajam dengan AI', ratio })
+    ;({ blob, detail } = await fitImage(
+      blob,
+      image.size,
+      signal,
+      image.sharpen ? sharpen : undefined
+    ))
   }
   const name = `${item.name}.${extensionOf(blob.type)}`
   return { file: new File([blob], name, { type: blob.type }), detail }

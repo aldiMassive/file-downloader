@@ -59,4 +59,8 @@ export default defineConfig({
   plugins: [react(), externalImages()],
   server: { port: 2000, strictPort: true, proxy },
   preview: { proxy },
+  worker: { format: 'es' },
+  // Paketnya sudah satu file utuh. Tanpa ini Vite memuat ulang halaman saat
+  // AI pertama kali dipakai di mode dev.
+  optimizeDeps: { exclude: ['onnxruntime-web'] },
 })

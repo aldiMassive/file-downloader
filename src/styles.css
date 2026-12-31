@@ -219,6 +219,31 @@ button {
   }
 }
 
+.option {
+  display: flex;
+  gap: 0.75rem;
+  cursor: pointer;
+}
+
+.option:has(:disabled) {
+  cursor: not-allowed;
+}
+
+.option input {
+  flex: none;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  margin: 0.125rem 0 0;
+  accent-color: var(--text);
+  cursor: inherit;
+}
+
+.option small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
 .primary {
   min-block-size: 52px;
   border: 0;

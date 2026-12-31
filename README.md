@@ -17,7 +17,7 @@ npm run dev       # http://localhost:2000
 | ----------------- | ----------------------------------------- |
 | `npm run build`   | Type-check dan build produksi ke `dist/`  |
 | `npm run preview` | Menjalankan hasil build di localhost:4173 |
-| `npm test`        | Unit test parser                          |
+| `npm test`        | Unit test parser dan pembesaran gambar    |
 | `npm run format`  | Merapikan semua file dengan Prettier      |
 
 ## Dari mana datanya
@@ -46,14 +46,30 @@ Bila `dist/` ditaruh di hosting statis, YouTube dan TikTok tetap jalan.
 Instagram dan Facebook butuh aturan rewrite di hosting tersebut, dan link
 eksternal hanya berhasil untuk situs yang mengizinkan CORS.
 
+## Pertajam dengan AI
+
+Gambar yang lebih kecil dari resolusi pilihan diperbesar oleh model
+[Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause, lisensinya
+di `public/models/LICENSE.txt`) lewat ONNX Runtime Web. Semuanya berjalan di
+perangkat ini dalam Web Worker; gambarnya tidak dikirim ke server mana pun.
+
+- Memakai GPU lewat WebGPU. Tanpa WebGPU tetap jalan di CPU, tetapi belasan kali
+  lebih lama. Di Intel UHD 630, 552×574 ke 8K butuh sekitar 40 detik.
+- Detail tambahannya tebakan AI. Tekstur halus seperti anyaman kain, tulisan
+  kecil, atau wajah yang sangat kecil bisa berbeda dari aslinya. Hilangkan
+  centangnya untuk pembesaran biasa.
+- Foto yang memang buram dari kameranya, karena gerak atau tidak fokus, tetap
+  buram. Yang terbantu adalah gambar yang jelas tetapi kecil.
+- Runtime dan modelnya (sekitar 30 MB) baru dimuat saat pertama kali dipakai.
+- `scripts/build-upscaler.mjs` membuat ulang file model dari bobot resminya.
+
 ## Batasan
 
 - Hanya postingan publik. Story, akun privat, dan konten yang meminta login
   tidak bisa.
 - Resolusi gambar bisa dipilih dari 720p sampai 8K untuk semua sumber, dihitung
-  dari sisi terpendek. Gambar yang lebih kecil diperbesar, tetapi detailnya
-  tidak bertambah; ukuran aslinya ditulis di hasil. Pilih Asli untuk ukuran
-  sumbernya.
+  dari sisi terpendek. Gambar yang lebih kecil diperbesar dan dipertajam AI;
+  ukuran aslinya ditulis di hasil. Pilih Asli untuk ukuran sumbernya.
 - WebP, AVIF, dan format lain yang kurang umum disimpan sebagai JPG, atau PNG
   bila gambarnya transparan. JPG, PNG, SVG, dan gambar bergerak tetap di format
   aslinya. SVG yang diubah resolusinya menjadi PNG.

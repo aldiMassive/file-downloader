@@ -47,6 +47,7 @@ export function App() {
     audio: 320_000,
     video: 1080,
   })
+  const [sharpen, setSharpen] = useState(true)
   const [link, setLink] = useState('')
   const [linkError, setLinkError] = useState('')
   const [failure, setFailure] = useState('')
@@ -116,8 +117,11 @@ export function App() {
   async function saveItems(list: MediaItem[], signal: AbortSignal) {
     for (const [i, item] of list.entries()) {
       const prefix = list.length > 1 ? `${i + 1} dari ${list.length}: ` : ''
-      const result = await produce(item, quality.image, signal, p =>
-        setProgress({ ...p, label: prefix + p.label })
+      const result = await produce(
+        item,
+        { size: quality.image, sharpen },
+        signal,
+        p => setProgress({ ...p, label: prefix + p.label })
       )
       save(result.file)
       setSaved(previous => [...previous, result])
@@ -251,6 +255,25 @@ export function App() {
           <p id="link-error" className="error">
             {linkError}
           </p>
+        )}
+
+        {kind === 'image' && quality.image !== 'original' && (
+          <label className="option">
+            <input
+              type="checkbox"
+              name="sharpen"
+              checked={sharpen}
+              disabled={busy}
+              onChange={event => setSharpen(event.target.checked)}
+            />
+            <span>
+              Pertajam dengan AI
+              <small>
+                Detail yang kurang ditebak AI, jadi bisa sedikit berbeda dari
+                aslinya. Prosesnya lebih lama.
+              </small>
+            </span>
+          </label>
         )}
 
         <button type="submit" className="primary" disabled={busy}>

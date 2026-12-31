@@ -1,5 +1,7 @@
 import { isAnimated } from './filetype'
+import type { OnProgress } from './http'
 import type { Quality } from './types'
+import { upscale } from './upscale'
 
 /** Angka "p" dihitung dari sisi terpendek, jadi berlaku untuk foto tegak dan mendatar. */
 export const IMAGE_SIZES: { value: Quality; name: string }[] = [
@@ -39,12 +41,15 @@ function isTransparent(source: HTMLCanvasElement): boolean {
 }
 
 /**
- * Menyiapkan gambar sesuai resolusi pilihan dalam format yang umum. Memperbesar
- * tidak menambah detail, jadi ukuran aslinya selalu disebut di keterangan.
+ * Menyiapkan gambar sesuai resolusi pilihan dalam format yang umum. Saat
+ * diperbesar, detailnya ditambah AI bila `sharpen` diisi. Ukuran aslinya selalu
+ * disebut di keterangan.
  */
 export async function fitImage(
   blob: Blob,
-  size: Quality
+  size: Quality,
+  signal: AbortSignal,
+  sharpen?: OnProgress
 ): Promise<{ blob: Blob; detail?: string }> {
   const url = URL.createObjectURL(blob)
   try {
@@ -72,28 +77,46 @@ export async function fitImage(
       ? Math.min(size / shortSide, MAX_SIDE / Math.max(width, height))
       : 1
     const canvas = document.createElement('canvas')
-    canvas.width = Math.round(width * scale)
-    canvas.height = Math.round(height * scale)
-    const context = canvas.getContext('2d')!
-    context.imageSmoothingQuality = 'high'
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    const draw = () => {
+      canvas.width = Math.round(width * scale)
+      canvas.height = Math.round(height * scale)
+      const context = canvas.getContext('2d')!
+      context.imageSmoothingQuality = 'high'
+      context.drawImage(image, 0, 0, canvas.width, canvas.height)
+    }
+    draw()
 
     // SVG tidak punya resolusi tetap, jadi tetap tajam di ukuran berapa pun.
     const vector = blob.type === 'image/svg+xml'
     const png =
       vector || blob.type === 'image/png' || (!common && isTransparent(canvas))
+    const type = png ? 'image/png' : 'image/jpeg'
+    const target = { width: canvas.width, height: canvas.height }
+    const newDimensions = `${target.width}×${target.height}`
+    const enlarged = scale > 1 && !vector
+    let note = enlarged ? `, diperbesar dari ${dimensions}` : ''
+    if (enlarged && sharpen) {
+      // Lepaskan memori canvas ini selama AI bekerja; isinya digambar ulang bila gagal.
+      canvas.width = canvas.height = 0
+      try {
+        return {
+          blob: await upscale({ blob, type, ...target }, signal, sharpen),
+          detail: `${newDimensions}, dipertajam AI dari ${dimensions}`,
+        }
+      } catch (error) {
+        signal.throwIfAborted()
+        console.error(error)
+        note += ' tanpa AI karena AI gagal berjalan di perangkat ini'
+        draw()
+      }
+    }
+
     const result = await new Promise<Blob | null>(done =>
-      canvas.toBlob(done, png ? 'image/png' : 'image/jpeg', 0.95)
+      canvas.toBlob(done, type, 0.95)
     )
     if (!result)
       return { blob, detail: `${dimensions}, terlalu besar untuk diubah` }
-    const enlarged = scale > 1 && !vector
-    return {
-      blob: result,
-      detail:
-        `${canvas.width}×${canvas.height}` +
-        (enlarged ? `, diperbesar dari ${dimensions}` : ''),
-    }
+    return { blob: result, detail: newDimensions + note }
   } finally {
     URL.revokeObjectURL(url)
   }
