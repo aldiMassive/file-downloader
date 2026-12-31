@@ -1,4 +1,4 @@
-import type { PlatformId } from './types'
+import type { Kind, PlatformId } from './types'
 
 export const PLATFORMS: {
   id: PlatformId
@@ -30,7 +30,17 @@ export const PLATFORMS: {
     hosts: ['tiktok.com'],
     example: 'https://www.tiktok.com/@nama/video/…',
   },
+  {
+    id: 'external',
+    name: 'Eksternal',
+    hosts: [],
+    example: 'https://situs.com/foto.jpg',
+  },
 ]
+
+/** Situs di luar daftar hanya didukung untuk gambar. */
+export const platformsFor = (kind: Kind) =>
+  PLATFORMS.filter(p => p.id !== 'external' || kind === 'image')
 
 export const platformName = (id: PlatformId) =>
   PLATFORMS.find(p => p.id === id)!.name
@@ -57,3 +67,7 @@ export function detectPlatform(url: URL): PlatformId | null {
   )
   return match?.id ?? null
 }
+
+/** Sumber yang cocok untuk link ini, atau null bila tidak didukung. */
+export const sourceFor = (url: URL, kind: Kind): PlatformId | null =>
+  detectPlatform(url) ?? (kind === 'image' ? 'external' : null)

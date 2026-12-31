@@ -22,30 +22,47 @@ npm run dev       # http://localhost:2000
 
 ## Dari mana datanya
 
-| Platform  | Membaca postingan                               | File media             |
-| --------- | ----------------------------------------------- | ---------------------- |
-| YouTube   | Invidious (`yt.chocolatemoo53.com`, API publik) | Lewat server Invidious |
-| TikTok    | `tikwm.com` (API publik)                        | CDN TikTok             |
-| Instagram | Halaman publiknya, lewat proxy Vite             | CDN Instagram          |
-| Facebook  | Halaman publiknya, lewat proxy Vite             | CDN Facebook           |
+| Platform  | Membaca postingan                                         | File media                       |
+| --------- | --------------------------------------------------------- | -------------------------------- |
+| YouTube   | Invidious (`yt.chocolatemoo53.com`, API publik)           | Lewat server Invidious           |
+| TikTok    | `tikwm.com` (API publik)                                  | CDN TikTok                       |
+| Instagram | Halaman publiknya, lewat proxy Vite                       | CDN Instagram                    |
+| Facebook  | Halaman publiknya, lewat proxy Vite                       | CDN Facebook                     |
+| Eksternal | Link gambar atau halaman web mana pun, hanya untuk gambar | Langsung, atau lewat server Vite |
 
 Penggabungan video + audio YouTube dan konversi MP3 berjalan di browser
 (`src/lib/media.ts`).
 
-Instagram dan Facebook tidak mengizinkan situs lain membaca halamannya (CORS),
-jadi satu request halaman diteruskan oleh proxy di `vite.config.ts`. Proxy ini
-hanya ada di `npm run dev` dan `npm run preview`. Bila `dist/` ditaruh di
-hosting statis, YouTube dan TikTok tetap jalan, tetapi Instagram dan Facebook
-butuh aturan rewrite `/_ig/*`, `/_fb/*`, dan `/_fbwatch/*` di hosting tersebut.
+Instagram, Facebook, dan kebanyakan situs lain tidak mengizinkan halamannya
+dibaca dari situs lain (CORS). Karena itu permintaannya diteruskan oleh server
+Vite, yang hanya ada di `npm run dev` dan `npm run preview`:
+
+- `vite.config.ts` meneruskan halaman Instagram (`/_ig`) dan Facebook (`/_fb`,
+  `/_fbwatch`).
+- `vite.external.ts` meneruskan link eksternal (`/_ext`). Jalur ini hanya bisa
+  dipanggil dari halaman aplikasi dan menolak alamat jaringan lokal.
+
+Bila `dist/` ditaruh di hosting statis, YouTube dan TikTok tetap jalan.
+Instagram dan Facebook butuh aturan rewrite di hosting tersebut, dan link
+eksternal hanya berhasil untuk situs yang mengizinkan CORS.
 
 ## Batasan
 
 - Hanya postingan publik. Story, akun privat, dan konten yang meminta login
   tidak bisa.
-- Resolusi YouTube bisa dipilih dari 720p sampai 4K. Sampai 1080p memakai H.264;
-  2K dan 4K memakai AV1 atau VP9 karena YouTube tidak menyediakan H.264 di atas
-  1080p. Bila totalnya melebihi 2 GB, resolusi diturunkan dan keterangannya
-  ditampilkan.
+- Resolusi gambar bisa dipilih dari 720p sampai 8K untuk semua sumber, dihitung
+  dari sisi terpendek. Gambar yang lebih kecil diperbesar, tetapi detailnya
+  tidak bertambah; ukuran aslinya ditulis di hasil. Pilih Asli untuk ukuran
+  sumbernya.
+- WebP, AVIF, dan format lain yang kurang umum disimpan sebagai JPG, atau PNG
+  bila gambarnya transparan. JPG, PNG, SVG, dan gambar bergerak tetap di format
+  aslinya. SVG yang diubah resolusinya menjadi PNG.
+- Link halaman web hanya memunculkan gambar yang ada di HTML-nya, maksimal 60,
+  dengan sisi terpendek minimal 200 piksel.
+- Resolusi video YouTube bisa dipilih dari 720p sampai 4K. Sampai 1080p memakai
+  H.264; 2K dan 4K memakai AV1 atau VP9 karena YouTube tidak menyediakan H.264
+  di atas 1080p. Bila totalnya melebihi 2 GB, resolusi diturunkan dan
+  keterangannya ditampilkan.
 - Audio YouTube bisa dipilih: MP3 128, 192, atau 320 kbps, atau Asli (M4A) tanpa
   konversi. Lossless tidak ditawarkan karena sumber di YouTube sendiri sudah
   terkompresi, sekitar 130 kbps.

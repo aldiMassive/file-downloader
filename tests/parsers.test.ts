@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import { detectPlatform, extractUrl } from '../src/lib/platforms'
+import { detectType, isAnimated } from '../src/lib/filetype'
+import {
+  detectPlatform,
+  extractUrl,
+  platformsFor,
+  sourceFor,
+} from '../src/lib/platforms'
+import {
+  googleOriginal,
+  isImageLink,
+  largestInSrcset,
+} from '../src/lib/sources/external'
 import { findVideo, postId } from '../src/lib/sources/facebook'
 import {
   instagramItems,
@@ -15,6 +26,7 @@ import {
   type Format,
 } from '../src/lib/sources/youtube'
 import { fileName } from '../src/lib/text'
+import { isLocalAddress } from '../vite.external.ts'
 
 const url = (value: string) => new URL(value)
 
@@ -231,6 +243,95 @@ describe('tiktok', () => {
     }
     expect(tiktokItems(slides, 'image')).toHaveLength(2)
     expect(() => tiktokItems(slides, 'video')).toThrow(/foto/)
+  })
+})
+
+describe('eksternal', () => {
+  it('hanya tersedia untuk gambar, dan sosmed tetap memakai sumbernya sendiri', () => {
+    expect(sourceFor(url('https://situs.test/a.jpg'), 'image')).toBe('external')
+    expect(sourceFor(url('https://situs.test/a.jpg'), 'video')).toBeNull()
+    expect(sourceFor(url('https://youtu.be/x'), 'image')).toBe('youtube')
+    expect(platformsFor('audio').map(p => p.id)).not.toContain('external')
+  })
+
+  it('memilih versi terbesar dari srcset, termasuk URL yang memuat koma', () => {
+    expect(largestInSrcset('a.jpg 480w, b.jpg 1600w, c.jpg 800w')).toBe('b.jpg')
+    expect(largestInSrcset('a.jpg, b.jpg 2x')).toBe('b.jpg')
+    expect(
+      largestInSrcset('/w_300,h_200/a.jpg 300w, /w_900,h_600/a.jpg 900w')
+    ).toBe('/w_900,h_600/a.jpg')
+    expect(largestInSrcset('')).toBeUndefined()
+  })
+
+  it('membedakan file gambar dari halaman wiki', () => {
+    expect(isImageLink('https://situs.test/foto/besar.jpg')).toBe(true)
+    expect(isImageLink('/wiki/File:Kucing.jpg')).toBe(false)
+    expect(isImageLink('/wiki/Berkas%3AKucing.jpg')).toBe(false)
+    expect(isImageLink('/artikel/kucing')).toBe(false)
+  })
+
+  it('mengambil alamat gambar asli dari link Google Gambar', () => {
+    const query =
+      '/imgres?q=kucing&imgurl=https%3A%2F%2Fsitus.test%2Fa.jpg%3Fx%3D1&w=9'
+    for (const host of ['www.google.com', 'www.google.co.id', 'google.com'])
+      expect(googleOriginal(url(`https://${host}${query}`))?.href).toBe(
+        'https://situs.test/a.jpg?x=1'
+      )
+    expect(
+      googleOriginal(url(`https://google.com.jahat.test${query}`))
+    ).toBeNull()
+    expect(googleOriginal(url('https://www.google.com/search?q=a'))).toBeNull()
+  })
+
+  it('mengenali jenis gambar dari isinya, bukan keterangan server', async () => {
+    const blob = (text: string, type = 'application/octet-stream') =>
+      new Blob([Uint8Array.from(text, c => c.charCodeAt(0))], { type })
+    expect(await detectType(blob('\xff\xd8\xff\xe0'))).toBe('image/jpeg')
+    expect(await detectType(blob('RIFF1234WEBPVP8 ', 'image/jpeg'))).toBe(
+      'image/webp'
+    )
+    expect(await detectType(blob('\0\0\0 ftypavif'))).toBe('image/avif')
+    expect(await detectType(blob('<svg xmlns="x"></svg>', 'text/plain'))).toBe(
+      'image/svg+xml'
+    )
+    expect(
+      await detectType(
+        blob('<html><svg></svg></html>', 'text/html; charset=utf-8')
+      )
+    ).toBe('text/html')
+    expect(await detectType(blob('\0\0\0 ftypisom', 'video/mp4'))).toBe(
+      'video/mp4'
+    )
+  })
+
+  it('membedakan WebP bergerak dari WebP biasa', async () => {
+    const webp = (flags: string) =>
+      new Blob([
+        Uint8Array.from(`RIFF1234WEBPVP8X\n\0\0\0${flags}`, c =>
+          c.charCodeAt(0)
+        ),
+      ])
+    expect(await isAnimated(webp('\x02'))).toBe(true)
+    expect(await isAnimated(webp('\x10'))).toBe(false)
+    expect(await isAnimated(new Blob([], { type: 'image/gif' }))).toBe(true)
+  })
+
+  it('memblokir alamat jaringan lokal', () => {
+    for (const ip of [
+      '127.0.0.1',
+      '10.1.2.3',
+      '192.168.1.1',
+      '172.20.0.1',
+      '169.254.169.254',
+      '0.0.0.0',
+      '::1',
+      'fd00::1',
+      'fe80::1',
+      '::ffff:127.0.0.1',
+    ])
+      expect(isLocalAddress(ip), ip).toBe(true)
+    for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700::1111'])
+      expect(isLocalAddress(ip), ip).toBe(false)
   })
 })
 

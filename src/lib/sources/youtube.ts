@@ -3,8 +3,8 @@ import { hasDiskStorage } from '../temp'
 import { fileName } from '../text'
 import {
   UserError,
-  type AudioQuality,
   type MediaItem,
+  type Quality,
   type Resolver,
 } from '../types'
 
@@ -18,18 +18,18 @@ const INSTANCE_LIST = 'https://api.invidious.io/instances.json'
 /** Batas gabungan video + audio. Tanpa penyimpanan disk, semuanya harus muat di RAM. */
 const mergeLimit = () => (hasDiskStorage() ? 2048 : 600) * 1024 * 1024
 
-export const RESOLUTIONS = [
-  { height: 720, name: '720p' },
-  { height: 1080, name: '1080p' },
-  { height: 1440, name: '1440p (2K)' },
-  { height: 2160, name: '2160p (4K)' },
+export const RESOLUTIONS: { value: Quality; name: string }[] = [
+  { value: 720, name: '720p' },
+  { value: 1080, name: '1080p' },
+  { value: 1440, name: '1440p (2K)' },
+  { value: 2160, name: '2160p (4K)' },
 ]
 
 /**
  * Audio di YouTube sudah terkompresi, sekitar 130 kbps. Karena itu tidak ada opsi
  * lossless: hasilnya hanya file yang lebih besar dengan suara yang sama.
  */
-export const AUDIO_QUALITIES: { value: AudioQuality; name: string }[] = [
+export const AUDIO_QUALITIES: { value: Quality; name: string }[] = [
   { value: 128_000, name: '128 kbps' },
   { value: 192_000, name: '192 kbps' },
   { value: 320_000, name: '320 kbps' },
@@ -207,11 +207,11 @@ export const resolveYoutube: Resolver = async (url, kind, signal, options) => {
   if (kind === 'audio') {
     const quality = options.audioQuality
     if (quality === 'original') {
-      const label = 'audio asli YouTube tanpa konversi'
+      const detail = 'audio asli YouTube tanpa konversi'
       return [
         {
           ...item,
-          label,
+          detail,
           recipe: { type: 'audio', urls: [audio.url], quality },
         },
       ]
@@ -219,8 +219,8 @@ export const resolveYoutube: Resolver = async (url, kind, signal, options) => {
     // Opus menyimpan rentang frekuensi lebih penuh daripada AAC di bitrate yang sama.
     const opus = pickAudio(info.adaptiveFormats, 'webm')
     const urls = [opus, audio].flatMap(f => f?.url ?? [])
-    const label = `${quality / 1000} kbps`
-    return [{ ...item, label, recipe: { type: 'audio', urls, quality } }]
+    const detail = `${quality / 1000} kbps`
+    return [{ ...item, detail, recipe: { type: 'audio', urls, quality } }]
   }
 
   const video = pickVideo(
@@ -235,7 +235,7 @@ export const resolveYoutube: Resolver = async (url, kind, signal, options) => {
   return [
     {
       ...item,
-      label: video.label,
+      detail: video.label,
       recipe: { type: 'merge', video: video.format.url, audio: audio.url },
     },
   ]

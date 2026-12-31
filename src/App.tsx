@@ -1,19 +1,27 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { produce, RESOLVERS, save, type Progress } from './lib/downloader'
 import {
-  detectPlatform,
+  produce,
+  RESOLVERS,
+  save,
+  type Produced,
+  type Progress,
+} from './lib/downloader'
+import { IMAGE_SIZES } from './lib/image'
+import {
   extractUrl,
   platformName,
   PLATFORMS,
+  platformsFor,
+  sourceFor,
 } from './lib/platforms'
 import { AUDIO_QUALITIES, RESOLUTIONS } from './lib/sources/youtube'
 import { formatBytes } from './lib/text'
 import {
   UserError,
-  type AudioQuality,
   type Kind,
   type MediaItem,
   type PlatformId,
+  type Quality,
 } from './lib/types'
 
 const KINDS: { id: Kind; name: string }[] = [
@@ -22,30 +30,38 @@ const KINDS: { id: Kind; name: string }[] = [
   { id: 'video', name: 'MP4' },
 ]
 
-interface Saved {
-  file: File
-  label?: string
+/** Menu kualitas untuk kombinasi yang sedang dipilih, atau null bila tidak ada. */
+function qualityMenu(kind: Kind, platform: PlatformId) {
+  if (kind === 'image') return { label: 'Resolusi', options: IMAGE_SIZES }
+  if (platform !== 'youtube') return null
+  return kind === 'video'
+    ? { label: 'Resolusi', options: RESOLUTIONS }
+    : { label: 'Kualitas', options: AUDIO_QUALITIES }
 }
 
 export function App() {
   const [kind, setKind] = useState<Kind>('video')
   const [platform, setPlatform] = useState<PlatformId>('youtube')
-  const [maxHeight, setMaxHeight] = useState(1080)
-  const [audioQuality, setAudioQuality] = useState<AudioQuality>(320_000)
+  const [quality, setQuality] = useState<Record<Kind, Quality>>({
+    image: 'original',
+    audio: 320_000,
+    video: 1080,
+  })
   const [link, setLink] = useState('')
   const [linkError, setLinkError] = useState('')
   const [failure, setFailure] = useState('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [items, setItems] = useState<MediaItem[]>([])
-  const [saved, setSaved] = useState<Saved[]>([])
+  const [saved, setSaved] = useState<Produced[]>([])
   const task = useRef<AbortController | null>(null)
   const linkInput = useRef<HTMLInputElement>(null)
 
   const busy = progress !== null
   const buttonName =
-    platform === 'youtube' && kind === 'audio' && audioQuality === 'original'
+    platform === 'youtube' && kind === 'audio' && quality.audio === 'original'
       ? 'M4A'
       : KINDS.find(k => k.id === kind)!.name
+  const menu = qualityMenu(kind, platform)
   const example = PLATFORMS.find(p => p.id === platform)!.example
 
   function reset() {
@@ -58,8 +74,18 @@ export function App() {
     setLink(value)
     setLinkError('')
     const url = extractUrl(value)
-    const detected = url && detectPlatform(url)
+    const detected = url && sourceFor(url, kind)
     if (detected) setPlatform(detected)
+  }
+
+  function changeKind(next: Kind) {
+    setKind(next)
+    setLinkError('')
+    reset()
+    const url = extractUrl(link)
+    const detected = url && sourceFor(url, next)
+    if (detected) setPlatform(detected)
+    else if (platform === 'external' && next !== 'image') setPlatform('youtube')
   }
 
   function rejectLink(message: string) {
@@ -90,11 +116,11 @@ export function App() {
   async function saveItems(list: MediaItem[], signal: AbortSignal) {
     for (const [i, item] of list.entries()) {
       const prefix = list.length > 1 ? `${i + 1} dari ${list.length}: ` : ''
-      const file = await produce(item, signal, p =>
+      const result = await produce(item, quality.image, signal, p =>
         setProgress({ ...p, label: prefix + p.label })
       )
-      save(file)
-      setSaved(previous => [...previous, { file, label: item.label }])
+      save(result.file)
+      setSaved(previous => [...previous, result])
     }
   }
 
@@ -104,22 +130,23 @@ export function App() {
     reset()
 
     const url = extractUrl(link)
-    if (!url) return rejectLink('Tempel link postingannya dulu.')
-    const detected = detectPlatform(url)
+    if (!url) return rejectLink('Tempel link-nya dulu.')
+    const detected = sourceFor(url, kind)
     if (!detected)
       return rejectLink(
-        'Link harus dari YouTube, Instagram, Facebook, atau TikTok.'
+        'Link harus dari YouTube, Instagram, Facebook, atau TikTok. Situs lain hanya bisa di tab Gambar.'
       )
-    if (detected !== platform) {
+    if (detected !== platform)
       return rejectLink(
-        `Ini link ${platformName(detected)}. Ganti sumbernya, atau tempel link ${platformName(platform)}.`
+        detected === 'external'
+          ? `Ini bukan link ${platformName(platform)}. Pilih Eksternal sebagai sumbernya.`
+          : `Ini link ${platformName(detected)}. Pilih ${platformName(detected)} sebagai sumbernya.`
       )
-    }
 
     void run(async signal => {
       const found = await RESOLVERS[platform](url, kind, signal, {
-        maxHeight,
-        audioQuality,
+        maxHeight: Number(quality.video),
+        audioQuality: quality.audio,
       })
       if (!found.length)
         throw new UserError('Tidak ada file yang bisa diunduh dari link ini.')
@@ -142,10 +169,7 @@ export function App() {
                 name="kind"
                 value={id}
                 checked={kind === id}
-                onChange={() => {
-                  setKind(id)
-                  reset()
-                }}
+                onChange={() => changeKind(id)}
               />
               <span>{name}</span>
             </label>
@@ -165,7 +189,7 @@ export function App() {
                 setLinkError('')
                 reset()
               }}>
-              {PLATFORMS.map(({ id, name }) => (
+              {platformsFor(kind).map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
                 </option>
@@ -173,41 +197,24 @@ export function App() {
             </select>
           </div>
 
-          {platform === 'youtube' && kind === 'video' && (
+          {menu && (
             <div className="field field-quality">
-              <label htmlFor="resolution">Resolusi</label>
+              <label htmlFor="quality">{menu.label}</label>
               <select
-                id="resolution"
-                name="resolution"
-                value={maxHeight}
-                disabled={busy}
-                onChange={event => {
-                  setMaxHeight(Number(event.target.value))
-                  reset()
-                }}>
-                {RESOLUTIONS.map(({ height, name }) => (
-                  <option key={height} value={height}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {platform === 'youtube' && kind === 'audio' && (
-            <div className="field field-quality">
-              <label htmlFor="audio-quality">Kualitas</label>
-              <select
-                id="audio-quality"
-                name="audio-quality"
-                value={audioQuality}
+                id="quality"
+                name="quality"
+                value={quality[kind]}
                 disabled={busy}
                 onChange={event => {
                   const { value } = event.target
-                  setAudioQuality(value === 'original' ? value : Number(value))
-                  reset()
+                  setQuality({
+                    ...quality,
+                    [kind]: value === 'original' ? value : Number(value),
+                  })
+                  // Gambar di galeri tetap berlaku; resolusinya diterapkan saat disimpan.
+                  if (kind !== 'image') reset()
                 }}>
-                {AUDIO_QUALITIES.map(({ value, name }) => (
+                {menu.options.map(({ value, name }) => (
                   <option key={value} value={value}>
                     {name}
                   </option>
@@ -288,12 +295,12 @@ export function App() {
             </button>
           </div>
           <ul className="grid">
-            {items.map(item => (
+            {items.map((item, i) => (
               <li key={item.name}>
                 <button
                   type="button"
                   disabled={busy}
-                  aria-label={`Unduh ${item.label}`}
+                  aria-label={`Unduh file ${i + 1}, ${item.label}`}
                   onClick={() => run(signal => saveItems([item], signal))}>
                   {item.thumb && (
                     <img
@@ -314,13 +321,13 @@ export function App() {
       <div role="status">
         {saved.length > 0 && !busy && (
           <ul className="saved">
-            {saved.map(({ file, label }) => (
+            {saved.map(({ file, detail }) => (
               <li key={file.name}>
                 <div>
                   <strong>{file.name}</strong>
                   <span>
                     Tersimpan, {formatBytes(file.size)}
-                    {label && platform === 'youtube' ? `, ${label}` : ''}
+                    {detail && `, ${detail}`}
                   </span>
                 </div>
                 <button

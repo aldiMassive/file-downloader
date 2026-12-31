@@ -16,7 +16,7 @@ import {
 } from 'mediabunny'
 import type { OnProgress } from './http'
 import { createTempFile, hasDiskStorage } from './temp'
-import { UserError, type AudioQuality } from './types'
+import { UserError, type Quality } from './types'
 
 const open = (blob: Blob) =>
   new Input({ source: new BlobSource(blob), formats: ALL_FORMATS })
@@ -130,7 +130,7 @@ export async function grabFrame(source: Blob): Promise<Blob> {
 export async function extractAudio(
   source: Blob,
   title: string,
-  quality: AudioQuality,
+  quality: Quality,
   signal: AbortSignal,
   onProgress: OnProgress
 ): Promise<Blob> {

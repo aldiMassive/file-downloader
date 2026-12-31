@@ -1,5 +1,6 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, type ProxyOptions } from 'vite'
+import { externalImages } from './vite.external.ts'
 
 /**
  * Instagram dan Facebook tidak mengirim header CORS untuk halaman postingannya,
@@ -55,7 +56,7 @@ const proxy = Object.fromEntries(
 )
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), externalImages()],
   server: { port: 2000, strictPort: true, proxy },
   preview: { proxy },
 })

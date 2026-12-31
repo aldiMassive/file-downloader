@@ -1,15 +1,25 @@
+import { detectType, extensionOf } from './filetype'
 import { download, type OnProgress } from './http'
+import { fitImage } from './image'
+import { resolveExternal } from './sources/external'
 import { resolveFacebook } from './sources/facebook'
 import { resolveInstagram } from './sources/instagram'
 import { resolveTiktok } from './sources/tiktok'
 import { resolveYoutube } from './sources/youtube'
-import type { MediaItem, PlatformId, Resolver } from './types'
+import {
+  UserError,
+  type MediaItem,
+  type PlatformId,
+  type Quality,
+  type Resolver,
+} from './types'
 
 export const RESOLVERS: Record<PlatformId, Resolver> = {
   youtube: resolveYoutube,
   instagram: resolveInstagram,
   facebook: resolveFacebook,
   tiktok: resolveTiktok,
+  external: resolveExternal,
 }
 
 export interface Progress {
@@ -17,34 +27,45 @@ export interface Progress {
   ratio: number | null
 }
 
-const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/heic': 'heic',
-  'video/mp4': 'mp4',
-  'audio/mpeg': 'mp3',
-  'audio/mp4': 'm4a',
+export interface Produced {
+  file: File
+  detail?: string
 }
 
-function toFile(blob: Blob, name: string): File {
-  const type = blob.type.split(';')[0].trim().toLowerCase()
-  return new File([blob], `${name}.${EXTENSIONS[type] ?? 'bin'}`, { type })
-}
-
+/** Mengunduh dan mengolah satu item sampai siap disimpan. */
 export async function produce(
   item: MediaItem,
+  imageSize: Quality,
   signal: AbortSignal,
   report: (progress: Progress) => void
-): Promise<File> {
-  const { recipe, name } = item
+): Promise<Produced> {
+  const source = await build(item, signal, report)
+  const type = await detectType(source)
+  if (type === 'text/html')
+    throw new UserError('Server sumber mengirim halaman web, bukan file media.')
+
+  let blob = new Blob([source], { type })
+  let { detail } = item
+  if (type.startsWith('image/')) {
+    report({ label: 'Menyiapkan gambar', ratio: null })
+    ;({ blob, detail } = await fitImage(blob, imageSize))
+  }
+  const name = `${item.name}.${extensionOf(blob.type)}`
+  return { file: new File([blob], name, { type: blob.type }), detail }
+}
+
+async function build(
+  { recipe, name }: MediaItem,
+  signal: AbortSignal,
+  report: (progress: Progress) => void
+): Promise<Blob> {
   const step =
     (label: string): OnProgress =>
     ratio =>
       report({ label, ratio })
 
   if (recipe.type === 'file') {
-    return toFile(await download(recipe.urls, signal, step('Mengunduh')), name)
+    return download(recipe.urls, signal, step('Mengunduh'))
   }
 
   // mediabunny hanya dimuat saat benar-benar perlu mengolah media.
@@ -54,15 +75,12 @@ export async function produce(
     const { quality = 192_000 } = recipe
     const source = await download(recipe.urls, signal, step('Mengunduh audio'))
     const { extractAudio } = await media
-    return toFile(
-      await extractAudio(
-        source,
-        name,
-        quality,
-        signal,
-        step(quality === 'original' ? 'Menyiapkan M4A' : 'Mengubah ke MP3')
-      ),
-      name
+    return extractAudio(
+      source,
+      name,
+      quality,
+      signal,
+      step(quality === 'original' ? 'Menyiapkan M4A' : 'Mengubah ke MP3')
     )
   }
 
@@ -70,7 +88,7 @@ export async function produce(
     const source = await download(recipe.urls, signal, step('Mengunduh video'))
     report({ label: 'Mengambil gambar', ratio: null })
     const { grabFrame } = await media
-    return toFile(await grabFrame(source), name)
+    return grabFrame(source)
   }
 
   // Bila salah satu gagal, hentikan juga yang lain.
@@ -85,15 +103,7 @@ export async function produce(
   })
   report({ label: 'Menggabungkan video dan audio', ratio: null })
   const { mergeToMp4 } = await media
-  return toFile(
-    await mergeToMp4(
-      video,
-      audio,
-      signal,
-      step('Menggabungkan video dan audio')
-    ),
-    name
-  )
+  return mergeToMp4(video, audio, signal, step('Menggabungkan video dan audio'))
 }
 
 export function save(file: File): void {

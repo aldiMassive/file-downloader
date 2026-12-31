@@ -9,7 +9,6 @@ export interface TikTokPost {
   title?: string
   cover?: string
   origin_cover?: string
-  ai_dynamic_cover?: string
   /** Video H.264 tanpa watermark, atau file audio bila postingannya slideshow foto. */
   play?: string
   images?: string[]
@@ -29,9 +28,7 @@ export function tiktokItems(post: TikTokPost, kind: Kind): MediaItem[] {
         recipe: { type: 'file', urls: [url] },
       }))
     }
-    const urls = [post.ai_dynamic_cover, post.origin_cover, post.cover].filter(
-      u => u !== undefined
-    )
+    const urls = [post.origin_cover, post.cover].filter(u => u !== undefined)
     return urls.length ? [{ name, thumb, recipe: { type: 'file', urls } }] : []
   }
 
