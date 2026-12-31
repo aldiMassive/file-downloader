@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type DragEvent, type FormEvent } from 'react'
 import {
   produce,
   RESOLVERS,
@@ -14,6 +14,7 @@ import {
   platformsFor,
   sourceFor,
 } from './lib/platforms'
+import { resolveFiles } from './lib/sources/local'
 import { AUDIO_QUALITIES, RESOLUTIONS } from './lib/sources/youtube'
 import { formatBytes } from './lib/text'
 import {
@@ -49,6 +50,7 @@ export function App() {
   })
   const [sharpen, setSharpen] = useState(true)
   const [link, setLink] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [linkError, setLinkError] = useState('')
   const [failure, setFailure] = useState('')
   const [progress, setProgress] = useState<Progress | null>(null)
@@ -64,6 +66,8 @@ export function App() {
       : KINDS.find(k => k.id === kind)!.name
   const menu = qualityMenu(kind, platform)
   const example = PLATFORMS.find(p => p.id === platform)!.example
+  const external = platform === 'external'
+  const uploaded = external ? files : []
 
   function reset() {
     setFailure('')
@@ -89,18 +93,44 @@ export function App() {
     else if (platform === 'external' && next !== 'image') setPlatform('youtube')
   }
 
+  function chooseFiles(list: FileList) {
+    if (!list.length) return
+    setFiles([...list])
+    setKind('image')
+    setPlatform('external')
+    // Gambar dari perangkat diunggah untuk diperbesar, jadi Asli tidak berguna.
+    if (quality.image === 'original') setQuality({ ...quality, image: 2160 })
+    setLinkError('')
+    reset()
+  }
+
+  function clearFiles() {
+    setFiles([])
+    reset()
+    requestAnimationFrame(() => linkInput.current?.focus())
+  }
+
+  function dropFiles(event: DragEvent) {
+    // Tanpa ini browser meninggalkan halaman dan membuka gambarnya.
+    event.preventDefault()
+    if (!busy) chooseFiles(event.dataTransfer.files)
+  }
+
   function rejectLink(message: string) {
     setLinkError(message)
     linkInput.current?.focus()
   }
 
   /** Menjalankan satu pekerjaan yang bisa dibatalkan dan merapikan statusnya setelah selesai. */
-  async function run(work: (signal: AbortSignal) => Promise<void>) {
+  async function run(
+    work: (signal: AbortSignal) => Promise<void>,
+    label = 'Membaca link'
+  ) {
     const controller = new AbortController()
     task.current = controller
     setFailure('')
     setSaved([])
-    setProgress({ label: 'Membaca link', ratio: null })
+    setProgress({ label, ratio: null })
     try {
       await work(controller.signal)
     } catch (error) {
@@ -133,8 +163,19 @@ export function App() {
     if (busy) return
     reset()
 
+    if (uploaded.length) {
+      const list = resolveFiles(uploaded, quality.image)
+      void run(signal => saveItems(list, signal), 'Menyiapkan gambar')
+      return
+    }
+
     const url = extractUrl(link)
-    if (!url) return rejectLink('Tempel link-nya dulu.')
+    if (!url)
+      return rejectLink(
+        external
+          ? 'Tempel link atau unggah gambar dulu.'
+          : 'Tempel link-nya dulu.'
+      )
     const detected = sourceFor(url, kind)
     if (!detected)
       return rejectLink(
@@ -160,7 +201,7 @@ export function App() {
   }
 
   return (
-    <main>
+    <main onDragOver={event => event.preventDefault()} onDrop={dropFiles}>
       <h1>Unduh dari link</h1>
 
       <form onSubmit={submit} noValidate>
@@ -227,34 +268,76 @@ export function App() {
             </div>
           )}
 
-          <div className="field field-link">
-            <label htmlFor="link">Link</label>
-            <input
-              ref={linkInput}
-              id="link"
-              name="link"
-              type="text"
-              inputMode="url"
-              enterKeyHint="go"
-              autoComplete="off"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              placeholder={example}
-              value={link}
-              disabled={busy}
-              required
-              aria-invalid={linkError !== ''}
-              aria-describedby={linkError ? 'link-error' : undefined}
-              onChange={event => changeLink(event.target.value)}
-              onFocus={event => event.target.select()}
-            />
-          </div>
+          {uploaded.length > 0 ? (
+            <div className="field field-link">
+              <span className="field-name">Gambar</span>
+              <div className="chosen">
+                <span>
+                  {uploaded.length === 1
+                    ? uploaded[0].name
+                    : `${uploaded.length} gambar`}
+                </span>
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={busy}
+                  onClick={clearFiles}>
+                  Hapus
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="field field-link">
+              <label htmlFor="link">Link</label>
+              <input
+                ref={linkInput}
+                id="link"
+                name="link"
+                type="text"
+                inputMode="url"
+                enterKeyHint="go"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder={example}
+                value={link}
+                disabled={busy}
+                required
+                aria-invalid={linkError !== ''}
+                aria-describedby={linkError ? 'link-error' : undefined}
+                onChange={event => changeLink(event.target.value)}
+                onFocus={event => event.target.select()}
+              />
+            </div>
+          )}
         </div>
         {linkError && (
           <p id="link-error" className="error">
             {linkError}
           </p>
+        )}
+
+        {external && (
+          <label className="upload">
+            <input
+              type="file"
+              name="upload"
+              accept="image/*"
+              multiple
+              disabled={busy}
+              onChange={event => {
+                chooseFiles(event.target.files!)
+                // Supaya file yang sama bisa dipilih lagi setelah dihapus.
+                event.target.value = ''
+              }}
+            />
+            <span>
+              {uploaded.length > 0
+                ? 'Ganti gambar'
+                : 'Atau unggah gambar dari perangkat'}
+            </span>
+          </label>
         )}
 
         {kind === 'image' && quality.image !== 'original' && (
@@ -277,7 +360,7 @@ export function App() {
         )}
 
         <button type="submit" className="primary" disabled={busy}>
-          Unduh {buttonName}
+          {uploaded.length > 0 ? 'Perbesar Gambar' : `Unduh ${buttonName}`}
         </button>
       </form>
 

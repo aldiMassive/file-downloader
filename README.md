@@ -1,8 +1,8 @@
 # Download Anything
 
 Tempel link YouTube, Instagram, Facebook, atau TikTok, lalu unduh sebagai
-gambar, MP3, atau MP4. Vite + React + TypeScript, tanpa backend, login, atau API
-key.
+gambar, MP3, atau MP4. Gambar dari perangkat sendiri juga bisa diunggah untuk
+diperbesar. Vite + React + TypeScript, tanpa backend, login, atau API key.
 
 ## Menjalankan
 
@@ -46,21 +46,37 @@ Bila `dist/` ditaruh di hosting statis, YouTube dan TikTok tetap jalan.
 Instagram dan Facebook butuh aturan rewrite di hosting tersebut, dan link
 eksternal hanya berhasil untuk situs yang mengizinkan CORS.
 
+## Unggah gambar
+
+Pilih tab Gambar dan sumber Eksternal, lalu unggah satu atau beberapa gambar,
+atau tarik gambarnya ke halaman. Hasilnya diberi nama sesuai resolusinya,
+misalnya `foto-2160p.jpg`.
+
 ## Pertajam dengan AI
 
 Gambar yang lebih kecil dari resolusi pilihan diperbesar oleh model
 [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) (BSD-3-Clause, lisensinya
-di `public/models/LICENSE.txt`) lewat ONNX Runtime Web. Semuanya berjalan di
-perangkat ini dalam Web Worker; gambarnya tidak dikirim ke server mana pun.
+di `public/models/LICENSE.txt`) langsung di perangkat ini, dalam Web Worker.
+Gambarnya tidak dikirim ke server mana pun.
 
-- Memakai GPU lewat WebGPU. Tanpa WebGPU tetap jalan di CPU, tetapi belasan kali
-  lebih lama. Di Intel UHD 630, 552×574 ke 8K butuh sekitar 40 detik.
+- Memakai GPU lewat WebGL2 (`src/lib/upscale-gpu.ts`), bukan WebGPU, supaya GPU
+  lama ikut terpakai. Di Windows syaratnya Direct3D feature level 10.1,
+  kira-kira Intel HD 2000, GeForce GT 205 atau GTX 400, dan Radeon HD 3000,
+  masing-masing ke atas, selama browser masih mendukung driver-nya.
+- Bila GPU tidak ada, terlalu lambat, atau hasilnya rusak, pekerjaannya pindah
+  ke CPU (`src/lib/upscale-cpu.ts`, ONNX Runtime Web), sekitar 10 kali lebih
+  lama.
+- Di Intel UHD 630, 552×574 ke 8K butuh sekitar 30 detik.
+- Di laptop dengan dua GPU, browser yang menentukan GPU mana yang dipakai. Untuk
+  memaksanya, buka Settings > System > Display > Graphics di Windows, lalu atur
+  browsernya ke High performance.
 - Detail tambahannya tebakan AI. Tekstur halus seperti anyaman kain, tulisan
   kecil, atau wajah yang sangat kecil bisa berbeda dari aslinya. Hilangkan
   centangnya untuk pembesaran biasa.
 - Foto yang memang buram dari kameranya, karena gerak atau tidak fokus, tetap
   buram. Yang terbantu adalah gambar yang jelas tetapi kecil.
-- Runtime dan modelnya (sekitar 30 MB) baru dimuat saat pertama kali dipakai.
+- Modelnya (sekitar 5 MB, atau 17 MB untuk jalur CPU) baru dimuat saat pertama
+  kali dipakai.
 - `scripts/build-upscaler.mjs` membuat ulang file model dari bobot resminya.
 
 ## Batasan

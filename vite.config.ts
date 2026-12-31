@@ -60,7 +60,7 @@ export default defineConfig({
   server: { port: 2000, strictPort: true, proxy },
   preview: { proxy },
   worker: { format: 'es' },
-  // Paketnya sudah satu file utuh. Tanpa ini Vite memuat ulang halaman saat
-  // AI pertama kali dipakai di mode dev.
+  // Dipakai AI di jalur CPU. Tanpa ini Vite memuat ulang halaman saat jalur itu
+  // pertama kali dipakai di mode dev.
   optimizeDeps: { exclude: ['onnxruntime-web'] },
 })

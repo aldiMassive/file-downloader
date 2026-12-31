@@ -1,5 +1,7 @@
 /** Pembesaran model untuk sekali jalan. */
 export const SCALE = 4
+/** Sisi masukan model, sama dengan TILE di scripts/build-upscaler.mjs. */
+export const TILE = 256
 
 export interface Size {
   width: number
@@ -95,4 +97,45 @@ export function mirror(index: number, size: number): number {
   const period = 2 * size - 2
   const wrapped = ((index % period) + period) % period
   return wrapped < size ? wrapped : period - wrapped
+}
+
+/**
+ * Hasil model yang benar, bila dirata-ratakan, warnanya hampir sama dengan
+ * masukannya. Driver GPU yang bermasalah biasanya mengisi area hitam atau acak.
+ */
+export function isPlausible(
+  tile: ArrayLike<number>,
+  output: ArrayLike<number>
+): boolean {
+  const area = TILE / 8
+  for (let top = 0; top < TILE; top += area)
+    for (let left = 0; left < TILE; left += area)
+      for (let channel = 0; channel < 3; channel++) {
+        const from = average(tile, TILE, left, top, area, channel)
+        const to = average(
+          output,
+          TILE * SCALE,
+          left * SCALE,
+          top * SCALE,
+          area * SCALE,
+          channel
+        )
+        if (Math.abs(from - to) > 32) return false
+      }
+  return true
+}
+
+function average(
+  pixels: ArrayLike<number>,
+  stride: number,
+  left: number,
+  top: number,
+  size: number,
+  channel: number
+): number {
+  let sum = 0
+  for (let y = top; y < top + size; y++)
+    for (let x = left; x < left + size; x++)
+      sum += pixels[(y * stride + x) * 4 + channel]
+  return sum / (size * size)
 }

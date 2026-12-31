@@ -1,6 +1,6 @@
 import { detectType, extensionOf } from './filetype'
 import { download, type OnProgress } from './http'
-import { fitImage } from './image'
+import { fitImage, loadImage } from './image'
 import { resolveExternal } from './sources/external'
 import { resolveFacebook } from './sources/facebook'
 import { resolveInstagram } from './sources/instagram'
@@ -13,6 +13,7 @@ import {
   type Quality,
   type Resolver,
 } from './types'
+import type { OnSharpen } from './upscale'
 
 export const RESOLVERS: Record<PlatformId, Resolver> = {
   youtube: resolveYoutube,
@@ -48,8 +49,13 @@ export async function produce(
   let { detail } = item
   if (type.startsWith('image/')) {
     report({ label: 'Menyiapkan gambar', ratio: null })
-    const sharpen: OnProgress = ratio =>
-      report({ label: 'Mempertajam dengan AI', ratio })
+    const sharpen: OnSharpen = (ratio, cpu) =>
+      report({
+        label: cpu
+          ? 'Mempertajam dengan AI di CPU, lebih lama'
+          : 'Mempertajam dengan AI',
+        ratio,
+      })
     ;({ blob, detail } = await fitImage(
       blob,
       image.size,
@@ -70,6 +76,21 @@ async function build(
     (label: string): OnProgress =>
     ratio =>
       report({ label, ratio })
+
+  if (recipe.type === 'local') {
+    const { file } = recipe
+    const url = URL.createObjectURL(file)
+    try {
+      await loadImage(url)
+    } catch {
+      throw new UserError(
+        `${file.name} tidak bisa dibuka sebagai gambar. Pakai JPG, PNG, atau WebP.`
+      )
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+    return file
+  }
 
   if (recipe.type === 'file') {
     return download(recipe.urls, signal, step('Mengunduh'))

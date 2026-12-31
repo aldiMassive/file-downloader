@@ -154,7 +154,8 @@ button {
   min-inline-size: 0;
 }
 
-.field label {
+.field label,
+.field-name {
   color: var(--muted);
   font-size: 0.875rem;
 }
@@ -171,6 +172,25 @@ button {
 
 .field input {
   text-overflow: ellipsis;
+}
+
+.chosen {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-inline-size: 0;
+  min-block-size: 48px;
+  padding-inline: 0.875rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.chosen span {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .field input::placeholder {
@@ -217,6 +237,42 @@ button {
     background: #363832;
     outline: none;
   }
+}
+
+.upload {
+  position: relative;
+  justify-self: start;
+  display: grid;
+  align-items: center;
+  min-block-size: 44px;
+  margin-block: -0.75rem;
+  border-radius: 4px;
+  font-size: 0.9375rem;
+  text-decoration: underline;
+  text-decoration-color: var(--control-line);
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+}
+
+.upload:hover {
+  text-decoration-color: currentColor;
+}
+
+.upload:has(:focus-visible) {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.upload:has(:disabled) {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: inherit;
 }
 
 .option {

@@ -1,7 +1,6 @@
 import { isAnimated } from './filetype'
-import type { OnProgress } from './http'
 import type { Quality } from './types'
-import { upscale } from './upscale'
+import { upscale, type OnSharpen } from './upscale'
 
 /** Angka "p" dihitung dari sisi terpendek, jadi berlaku untuk foto tegak dan mendatar. */
 export const IMAGE_SIZES: { value: Quality; name: string }[] = [
@@ -49,7 +48,7 @@ export async function fitImage(
   blob: Blob,
   size: Quality,
   signal: AbortSignal,
-  sharpen?: OnProgress
+  sharpen?: OnSharpen
 ): Promise<{ blob: Blob; detail?: string }> {
   const url = URL.createObjectURL(blob)
   try {

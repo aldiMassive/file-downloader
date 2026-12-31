@@ -15,6 +15,8 @@ export type Recipe =
   | { type: 'audio'; urls: string[]; quality?: Quality }
   /** Ambil satu frame sebagai JPG, untuk video yang tidak punya gambar sampul. */
   | { type: 'frame'; urls: string[] }
+  /** Gambar yang diunggah dari perangkat, tanpa diunduh. */
+  | { type: 'local'; file: File }
 
 export interface MediaItem {
   /** Nama file tanpa ekstensi. */

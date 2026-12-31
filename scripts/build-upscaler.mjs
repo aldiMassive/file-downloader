@@ -1,7 +1,8 @@
 /**
- * Membuat public/models/upscaler-*.onnx dari bobot resmi Real-ESRGAN
- * (realesr-general-wdn-x4v3, lisensi BSD-3-Clause). Hanya perlu dijalankan ulang
- * bila modelnya ingin diubah: node scripts/build-upscaler.mjs [file.pth]
+ * Membuat model di public/models/ dari bobot resmi Real-ESRGAN
+ * (realesr-general-wdn-x4v3, lisensi BSD-3-Clause): upscaler.bin untuk GPU dan
+ * upscaler.onnx untuk CPU. Hanya perlu dijalankan ulang bila modelnya ingin
+ * diubah: node scripts/build-upscaler.mjs [file.pth]
  *
  * File .pth adalah zip berisi tensor mentah. Isinya dibaca langsung sebagai angka,
  * tanpa menjalankan pickle di dalamnya.
@@ -18,7 +19,7 @@ const FIDELITY = 0.7
 const FEATURES = 64
 const BODY_CONVS = 32
 const SCALE = 4
-/** Sisi masukan. Harus sama dengan TILE di src/lib/upscale.worker.ts. */
+/** Sisi masukan, sama dengan TILE di src/lib/upscale-math.ts. */
 const TILE = 256
 
 async function loadWeights(file) {
@@ -101,34 +102,30 @@ function toFloat16(values) {
 const FLOAT = 1
 const FLOAT16 = 10
 
-function buildModel(weights, half) {
-  const type = half ? FLOAT16 : FLOAT
+function buildOnnx(weights) {
   const nodes = []
   const initializers = []
   const tensor = (name, dims, values) => {
     const expected = dims.reduce((a, b) => a * b, 1)
     if (values.length !== expected)
       throw new Error(`${name}: ${values.length} angka, seharusnya ${expected}`)
-    const data = half ? toFloat16(values) : values
+    const data = toFloat16(values)
     initializers.push(
       message(
         5,
         ...dims.map(d => int(1, d)),
-        int(2, type),
+        int(2, FLOAT16),
         bytes(8, name),
-        bytes(9, new Uint8Array(data.buffer, data.byteOffset, data.byteLength))
+        bytes(9, new Uint8Array(data.buffer))
       )
     )
     return name
   }
 
   let next = 0
-  let current = 'input'
-  if (half) {
-    nodes.push(node('Cast', ['input'], 'half', { to: FLOAT16 }))
-    current = 'half'
-  }
-  const image = current
+  const image = 'half'
+  let current = image
+  nodes.push(node('Cast', ['input'], image, { to: FLOAT16 }))
   const conv = (id, from, to) => {
     const weight = tensor(`w${id}`, [to, from, 3, 3], weights[next++])
     const bias = tensor(`b${id}`, [to], weights[next++])
@@ -187,9 +184,9 @@ function buildModel(weights, half) {
     node('Sub', [image, 'seen'], 'lost'),
     node('Mul', ['lost', 'fidelity'], 'texture'),
     node('Resize', ['texture', '', 'scales'], 'restored', { mode: 'linear' }),
-    node('Add', ['sharp', 'restored'], half ? 'large' : 'output')
+    node('Add', ['sharp', 'restored'], 'large'),
+    node('Cast', ['large'], 'output', { to: FLOAT })
   )
-  if (half) nodes.push(node('Cast', ['large'], 'output', { to: FLOAT }))
 
   const value = (field, name, size) =>
     message(
@@ -219,13 +216,41 @@ function buildModel(weights, half) {
   ])
 }
 
+/**
+ * Bobot untuk shader di src/lib/upscale-gpu.ts. Satu blok menghitung 4 kanal
+ * keluaran: 144 matriks 4×4 (16 lapis × 9 titik), lalu bias dan kemiringan PReLU,
+ * dibulatkan ke kelipatan 256 byte sesuai aturan penempatan buffer uniform.
+ */
+function buildBlocks(weights) {
+  const blocks = []
+  let next = 0
+  const layer = (from, to, activated) => {
+    const weight = weights[next++]
+    const bias = weights[next++]
+    const slope = activated ? weights[next++] : null
+    for (let first = 0; first < to; first += 4) {
+      const block = new Float32Array(9472 / 4)
+      for (let row = 0; row < 4; row++) {
+        const out = first + row
+        for (let input = 0; input < from; input++)
+          for (let tap = 0; tap < 9; tap++) {
+            const matrix = Math.floor(input / 4) * 9 + tap
+            block[matrix * 16 + (input % 4) * 4 + row] =
+              weight[(out * from + input) * 9 + tap]
+          }
+        block[9216 / 4 + row] = bias[out]
+        block[9216 / 4 + 4 + row] = slope ? slope[out] : 1
+      }
+      blocks.push(Buffer.from(block.buffer))
+    }
+  }
+  layer(3, FEATURES, true)
+  for (let i = 0; i < BODY_CONVS; i++) layer(FEATURES, FEATURES, true)
+  layer(FEATURES, 3 * SCALE ** 2, false)
+  return Buffer.concat(blocks)
+}
+
 const weights = await loadWeights(process.argv[2])
 await mkdir(OUTPUT, { recursive: true })
-for (const [name, half] of [
-  ['fp16', true],
-  ['fp32', false],
-]) {
-  const model = buildModel(weights, half)
-  await writeFile(path.join(OUTPUT, `upscaler-${name}.onnx`), model)
-  console.log(`upscaler-${name}.onnx`, (model.length / 1e6).toFixed(1), 'MB')
-}
+await writeFile(path.join(OUTPUT, 'upscaler.onnx'), buildOnnx(weights))
+await writeFile(path.join(OUTPUT, 'upscaler.bin'), buildBlocks(weights))

@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  isPlausible,
   mirror,
   planSteps,
   resampler,
   SCALE,
   splitAxis,
+  TILE,
 } from '../src/lib/upscale-math'
 
-const TILE = 256
 const PAD = 12
 const CORE = TILE - 2 * PAD
 
@@ -75,4 +76,19 @@ it('mirror memantulkan indeks di luar gambar', () => {
     2, 1, 0, 3, 2, 1,
   ])
   expect(mirror(-7, 1)).toBe(0)
+})
+
+describe('isPlausible', () => {
+  const tile = new Uint8ClampedArray(TILE * TILE * 4).fill(120)
+  const output = () => new Uint8Array((TILE * SCALE) ** 2 * 4).fill(126)
+
+  it('menerima hasil yang warnanya sama dengan masukannya', () => {
+    expect(isPlausible(tile, output())).toBe(true)
+  })
+
+  it('menolak hasil yang sebagian hitam', () => {
+    const broken = output()
+    broken.fill(0, broken.length - TILE * SCALE * 4 * 200)
+    expect(isPlausible(tile, broken)).toBe(false)
+  })
 })

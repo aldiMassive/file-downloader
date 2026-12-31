@@ -1,11 +1,13 @@
-import * as ort from 'onnxruntime-web/webgpu'
-import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.wasm?url'
+import type { RunTile } from './upscale-gpu'
+import { createGpuModel } from './upscale-gpu'
 import {
+  isPlausible,
   mirror,
   planSteps,
   resampler,
   SCALE,
   splitAxis,
+  TILE,
   type Size,
 } from './upscale-math'
 
@@ -15,10 +17,8 @@ export interface UpscaleRequest extends Size {
 }
 
 export type UpscaleReply =
-  { ratio: number } | { blob: Blob } | { error: string }
+  { ratio: number; cpu: boolean } | { blob: Blob } | { error: string }
 
-/** Sisi masukan model, sama dengan TILE di scripts/build-upscaler.mjs. */
-const TILE = 256
 /** Piksel tetangga di tiap sisi, supaya sambungan antarpotongan tidak terlihat. */
 const PAD = 12
 const CORE = TILE - 2 * PAD
@@ -26,17 +26,37 @@ const CORE = TILE - 2 * PAD
 const OUT = TILE * SCALE
 
 const reply = (message: UpscaleReply) => postMessage(message)
+const modelUrl = (file: string) => `${import.meta.env.BASE_URL}models/${file}`
 
-ort.env.wasm.wasmPaths = { wasm: wasmUrl }
-
-async function loadModel(): Promise<ort.InferenceSession> {
-  const adapter = await navigator.gpu?.requestAdapter().catch(() => null)
-  const model = adapter?.features.has('shader-f16') ? 'fp16' : 'fp32'
-  return ort.InferenceSession.create(
-    `${import.meta.env.BASE_URL}models/upscaler-${model}.onnx`,
-    // Tanpa WebGPU tetap bisa lewat CPU, hanya jauh lebih lama.
-    { executionProviders: [adapter ? 'webgpu' : 'wasm'] }
-  )
+/**
+ * GPU dipakai lebih dulu. Bila tidak ada, terlalu lambat, berhenti di tengah
+ * jalan, atau hasilnya rusak karena driver lama, potongan itu diulang dan sisanya
+ * dikerjakan di CPU.
+ */
+function createModel() {
+  let gpu: Promise<RunTile | null> = createGpuModel(
+    modelUrl('upscaler.bin')
+  ).catch(giveUp)
+  let cpu: Promise<RunTile> | undefined
+  function giveUp(reason: unknown) {
+    console.warn('GPU tidak dipakai:', reason)
+    return null
+  }
+  const run: RunTile = async tile => {
+    const runOnGpu = await gpu
+    if (runOnGpu) {
+      const output = await runOnGpu(tile).catch(giveUp)
+      const usable = output !== null && isPlausible(tile, output)
+      if (output && !usable) giveUp('hasilnya rusak')
+      if (usable) return output
+      gpu = Promise.resolve(null)
+    }
+    cpu ??= import('./upscale-cpu').then(({ createCpuModel }) =>
+      createCpuModel(modelUrl('upscaler.onnx'))
+    )
+    return (await cpu)(tile)
+  }
+  return { run, usesCpu: () => cpu !== undefined }
 }
 
 function createContext({ width, height }: Size) {
@@ -52,7 +72,7 @@ function createContext({ width, height }: Size) {
  * model, lalu langsung ditempatkan pada ukuran tujuannya.
  */
 async function enlarge(
-  session: ort.InferenceSession,
+  run: RunTile,
   source: ImageData,
   target: Size,
   onTile: () => void
@@ -65,23 +85,20 @@ async function enlarge(
     const vertical = resampler(row, PAD)
     for (const column of columns) {
       const horizontal = resampler(column, PAD)
-      const input = readTile(source, column.start - PAD, row.start - PAD)
-      const { output } = await session.run({
-        input: new ort.Tensor('float32', input, [1, 3, TILE, TILE]),
-      })
-      const pixels = output.data as Float32Array
+      const pixels = await run(
+        readTile(source, column.start - PAD, row.start - PAD)
+      )
       const width = column.to - column.from
       const height = row.to - row.from
       const image = new ImageData(width, height)
       const lines = new Float32Array(OUT * width)
       for (let channel = 0; channel < 3; channel++) {
-        const offset = channel * OUT * OUT
         for (let y = vertical.first; y < vertical.last; y++)
           for (let x = 0; x < width; x++) {
             let sum = 0
             const { start, weights } = horizontal.taps[x]
             for (let i = 0; i < weights.length; i++)
-              sum += weights[i] * pixels[offset + y * OUT + start + i]
+              sum += weights[i] * pixels[(y * OUT + start + i) * 4 + channel]
             lines[y * width + x] = sum
           }
         for (let y = 0; y < height; y++) {
@@ -90,7 +107,7 @@ async function enlarge(
             let sum = 0
             for (let i = 0; i < weights.length; i++)
               sum += weights[i] * lines[(start + i) * width + x]
-            image.data[(y * width + x) * 4 + channel] = sum * 255
+            image.data[(y * width + x) * 4 + channel] = sum
           }
         }
       }
@@ -103,15 +120,15 @@ async function enlarge(
 }
 
 /** Di luar batas gambar, pikselnya dicerminkan agar tepinya tidak bergaris. */
-function readTile(source: ImageData, left: number, top: number): Float32Array {
-  const tile = new Float32Array(3 * TILE * TILE)
+function readTile(source: ImageData, left: number, top: number) {
+  const tile = new Uint8ClampedArray(TILE * TILE * 4)
+  let to = 0
   for (let y = 0; y < TILE; y++) {
     const line = mirror(top + y, source.height) * source.width
     for (let x = 0; x < TILE; x++) {
       const from = (line + mirror(left + x, source.width)) * 4
-      for (let channel = 0; channel < 3; channel++)
-        tile[(channel * TILE + y) * TILE + x] =
-          source.data[from + channel] / 255
+      for (let channel = 0; channel < 4; channel++)
+        tile[to++] = source.data[from + channel]
     }
   }
   return tile
@@ -148,10 +165,8 @@ function splitAlpha(
 }
 
 async function upscale({ blob, type, width, height }: UpscaleRequest) {
-  const [session, bitmap] = await Promise.all([
-    loadModel(),
-    createImageBitmap(blob),
-  ])
+  const model = createModel()
+  const bitmap = await createImageBitmap(blob)
   const original = createContext(bitmap)
   original.drawImage(bitmap, 0, 0)
   const alpha = splitAlpha(bitmap, original)
@@ -166,24 +181,24 @@ async function upscale({ blob, type, width, height }: UpscaleRequest) {
     from = step
   }
   let done = 0
-  const onTile = () => reply({ ratio: ++done / total })
-  const run = async (image: ImageData) => {
+  const onTile = () => reply({ ratio: ++done / total, cpu: model.usesCpu() })
+  const enlargeAll = async (image: ImageData) => {
     let context: OffscreenCanvasRenderingContext2D | undefined
     for (const step of steps) {
       if (context) {
         const { canvas } = context
         image = context.getImageData(0, 0, canvas.width, canvas.height)
       }
-      context = await enlarge(session, image, step, onTile)
+      context = await enlarge(model.run, image, step, onTile)
     }
     return context!
   }
 
-  const result = await run(
+  const result = await enlargeAll(
     original.getImageData(0, 0, bitmap.width, bitmap.height)
   )
   if (alpha) {
-    const mask = await run(alpha)
+    const mask = await enlargeAll(alpha)
     const strip = 512
     for (let y = 0; y < height; y += strip) {
       const rows = Math.min(strip, height - y)
