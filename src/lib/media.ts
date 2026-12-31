@@ -12,18 +12,38 @@ import {
   Mp3OutputFormat,
   Mp4OutputFormat,
   Output,
+  StreamTarget,
 } from 'mediabunny'
 import type { OnProgress } from './http'
-import { UserError } from './types'
+import { createTempFile, hasDiskStorage } from './temp'
+import { UserError, type AudioQuality } from './types'
 
 const open = (blob: Blob) =>
   new Input({ source: new BlobSource(blob), formats: ALL_FORMATS })
+
+async function openMp4() {
+  if (hasDiskStorage()) {
+    const file = await createTempFile()
+    return {
+      target: new StreamTarget(file.writable, { chunked: true }),
+      read: async () => (await file.read()).slice(0, undefined, 'video/mp4'),
+      remove: file.remove,
+    }
+  }
+  const target = new BufferTarget()
+  return {
+    target,
+    read: async () => new Blob([target.buffer!], { type: 'video/mp4' }),
+    remove: async () => {},
+  }
+}
 
 /** Menyatukan trek video dan audio tanpa encode ulang, jadi cepat dan kualitasnya utuh. */
 export async function mergeToMp4(
   video: Blob,
   audio: Blob,
-  signal: AbortSignal
+  signal: AbortSignal,
+  onProgress: OnProgress
 ): Promise<Blob> {
   const videoTrack = await open(video).getPrimaryVideoTrack()
   const audioTrack = await open(audio).getPrimaryAudioTrack()
@@ -33,10 +53,10 @@ export async function mergeToMp4(
     throw new UserError('File dari server sumber rusak. Coba unduh ulang.')
   }
 
-  const target = new BufferTarget()
+  const file = await openMp4()
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: false }),
-    target,
+    target: file.target,
   })
   const videoSource = new EncodedVideoPacketSource(videoCodec)
   const audioSource = new EncodedAudioPacketSource(audioCodec)
@@ -46,9 +66,15 @@ export async function mergeToMp4(
 
   const copyVideo = async () => {
     const decoderConfig = (await videoTrack.getDecoderConfig()) ?? undefined
+    let copied = 0
+    let percent = 0
     for await (const packet of new EncodedPacketSink(videoTrack).packets()) {
       signal.throwIfAborted()
       await videoSource.add(packet, { decoderConfig })
+      copied += packet.byteLength
+      // Lapor per persen saja; ada puluhan ribu paket dalam satu video.
+      const now = Math.floor((copied / video.size) * 100)
+      if (now > percent) onProgress((percent = now) / 100)
     }
     videoSource.close()
   }
@@ -66,9 +92,14 @@ export async function mergeToMp4(
     await output.finalize()
   } catch (error) {
     await output.cancel().catch(() => {})
+    await file.remove()
+    if (error instanceof DOMException && error.name === 'QuotaExceededError')
+      throw new UserError(
+        'Ruang penyimpanan browser tidak cukup. Pilih resolusi yang lebih rendah.'
+      )
     throw error
   }
-  return new Blob([target.buffer!], { type: 'video/mp4' })
+  return file.read()
 }
 
 export async function grabFrame(source: Blob): Promise<Blob> {
@@ -96,9 +127,10 @@ export async function grabFrame(source: Blob): Promise<Blob> {
   )
 }
 
-export async function toMp3(
+export async function extractAudio(
   source: Blob,
   title: string,
+  quality: AudioQuality,
   signal: AbortSignal,
   onProgress: OnProgress
 ): Promise<Blob> {
@@ -106,7 +138,8 @@ export async function toMp3(
   if (!(await input.getPrimaryAudioTrack()))
     throw new UserError('Postingan ini tidak punya suara.')
 
-  if (!(await canEncodeAudio('mp3'))) {
+  const original = quality === 'original'
+  if (!original && !(await canEncodeAudio('mp3'))) {
     const { registerMp3Encoder } = await import('@mediabunny/mp3-encoder')
     registerMp3Encoder()
   }
@@ -114,10 +147,16 @@ export async function toMp3(
   const target = new BufferTarget()
   const conversion = await Conversion.init({
     input,
-    output: new Output({ format: new Mp3OutputFormat(), target }),
+    output: new Output({
+      format: original
+        ? new Mp4OutputFormat({ fastStart: 'in-memory' })
+        : new Mp3OutputFormat(),
+      target,
+    }),
     tracks: 'primary',
     video: { discard: true },
-    audio: { codec: 'mp3', bitrate: 192_000 },
+    // Tanpa codec, paket audionya disalin apa adanya.
+    audio: original ? {} : { codec: 'mp3', bitrate: quality },
     tags: { title },
     showWarnings: false,
   })
@@ -137,5 +176,6 @@ export async function toMp3(
     signal.removeEventListener('abort', cancel)
   }
   signal.throwIfAborted()
-  return new Blob([target.buffer!], { type: 'audio/mpeg' })
+  const type = original ? 'audio/mp4' : 'audio/mpeg'
+  return new Blob([target.buffer!], { type })
 }

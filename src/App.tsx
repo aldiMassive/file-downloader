@@ -6,9 +6,11 @@ import {
   platformName,
   PLATFORMS,
 } from './lib/platforms'
+import { AUDIO_QUALITIES, RESOLUTIONS } from './lib/sources/youtube'
 import { formatBytes } from './lib/text'
 import {
   UserError,
+  type AudioQuality,
   type Kind,
   type MediaItem,
   type PlatformId,
@@ -28,6 +30,8 @@ interface Saved {
 export function App() {
   const [kind, setKind] = useState<Kind>('video')
   const [platform, setPlatform] = useState<PlatformId>('youtube')
+  const [maxHeight, setMaxHeight] = useState(1080)
+  const [audioQuality, setAudioQuality] = useState<AudioQuality>(320_000)
   const [link, setLink] = useState('')
   const [linkError, setLinkError] = useState('')
   const [failure, setFailure] = useState('')
@@ -38,6 +42,10 @@ export function App() {
   const linkInput = useRef<HTMLInputElement>(null)
 
   const busy = progress !== null
+  const buttonName =
+    platform === 'youtube' && kind === 'audio' && audioQuality === 'original'
+      ? 'M4A'
+      : KINDS.find(k => k.id === kind)!.name
   const example = PLATFORMS.find(p => p.id === platform)!.example
 
   function reset() {
@@ -109,7 +117,10 @@ export function App() {
     }
 
     void run(async signal => {
-      const found = await RESOLVERS[platform](url, kind, signal)
+      const found = await RESOLVERS[platform](url, kind, signal, {
+        maxHeight,
+        audioQuality,
+      })
       if (!found.length)
         throw new UserError('Tidak ada file yang bisa diunduh dari link ini.')
       if (found.length > 1) setItems(found)
@@ -162,7 +173,50 @@ export function App() {
             </select>
           </div>
 
-          <div className="field">
+          {platform === 'youtube' && kind === 'video' && (
+            <div className="field field-quality">
+              <label htmlFor="resolution">Resolusi</label>
+              <select
+                id="resolution"
+                name="resolution"
+                value={maxHeight}
+                disabled={busy}
+                onChange={event => {
+                  setMaxHeight(Number(event.target.value))
+                  reset()
+                }}>
+                {RESOLUTIONS.map(({ height, name }) => (
+                  <option key={height} value={height}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {platform === 'youtube' && kind === 'audio' && (
+            <div className="field field-quality">
+              <label htmlFor="audio-quality">Kualitas</label>
+              <select
+                id="audio-quality"
+                name="audio-quality"
+                value={audioQuality}
+                disabled={busy}
+                onChange={event => {
+                  const { value } = event.target
+                  setAudioQuality(value === 'original' ? value : Number(value))
+                  reset()
+                }}>
+                {AUDIO_QUALITIES.map(({ value, name }) => (
+                  <option key={value} value={value}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="field field-link">
             <label htmlFor="link">Link</label>
             <input
               ref={linkInput}
@@ -193,7 +247,7 @@ export function App() {
         )}
 
         <button type="submit" className="primary" disabled={busy}>
-          Unduh {KINDS.find(k => k.id === kind)!.name}
+          Unduh {buttonName}
         </button>
       </form>
 
@@ -266,9 +320,7 @@ export function App() {
                   <strong>{file.name}</strong>
                   <span>
                     Tersimpan, {formatBytes(file.size)}
-                    {kind === 'video' && label && platform === 'youtube'
-                      ? `, ${label}`
-                      : ''}
+                    {label && platform === 'youtube' ? `, ${label}` : ''}
                   </span>
                 </div>
                 <button
@@ -282,10 +334,6 @@ export function App() {
           </ul>
         )}
       </div>
-
-      <footer>
-        Hanya untuk konten publik yang kamu miliki atau boleh kamu unduh.
-      </footer>
     </main>
   )
 }

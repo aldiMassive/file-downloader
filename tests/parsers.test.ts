@@ -83,7 +83,8 @@ describe('youtube', () => {
       format('asli', 'audio/mp4', { bitrate: '128000' }),
       format('opus', 'audio/webm', { bitrate: '160000' }),
     ]
-    expect(pickAudio(formats)?.itag).toBe('asli')
+    expect(pickAudio(formats, 'mp4')?.itag).toBe('asli')
+    expect(pickAudio(formats, 'webm')?.itag).toBe('opus')
   })
 
   it('memilih H.264 tertinggi dan turun kualitas bila terlalu besar', () => {
@@ -103,7 +104,36 @@ describe('youtube', () => {
         clen: String(300 * 1024 * 1024),
       }),
     ]
-    expect(pickVideo(formats, 0)?.itag).toBe('298')
+    const pick = (maxHeight: number, maxMb: number) =>
+      pickVideo(formats, maxHeight, maxMb * 1024 * 1024)
+    expect(pick(1080, 2048)?.format.itag).toBe('299')
+    expect(pick(1080, 2048)?.label).toBe('1080p60')
+    expect(pick(1080, 600)?.format.itag).toBe('298')
+    expect(pick(1080, 600)?.label).toMatch(/^720p60, karena 1080p60 terlalu/)
+    expect(pick(720, 2048)?.format.itag).toBe('298')
+    expect(pick(2160, 2048)?.format.itag).toBe('401')
+  })
+
+  it('memakai AV1 atau VP9 di atas 1080p dan melewati HDR', () => {
+    const vp9 = 'video/webm; codecs="vp9"'
+    const formats = [
+      format('701', 'video/mp4; codecs="av01.0.13M.10.0.110.09.16.09.0"', {
+        qualityLabel: '2160p60',
+      }),
+      format('337', 'video/webm; codecs="vp9.2"', {
+        qualityLabel: '2160p60',
+      }),
+      format('315', vp9, { qualityLabel: '2160p60' }),
+      format('308', vp9, { qualityLabel: '1440p60' }),
+      format('400', 'video/mp4; codecs="av01.0.12M.08"', {
+        qualityLabel: '1440p60',
+      }),
+    ]
+    expect(pickVideo(formats, 2160, 1)?.format.itag).toBe('315')
+    expect(pickVideo(formats, 1440, 1)?.format.itag).toBe('400')
+    expect(pickVideo(formats.slice(3), 2160, 1)?.label).toBe(
+      '1440p60, resolusi tertinggi video ini'
+    )
   })
 })
 

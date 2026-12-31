@@ -115,7 +115,8 @@ export function facebookItems(
   return [
     {
       ...base,
-      recipe: kind === 'audio' ? { type: 'mp3', urls } : { type: 'file', urls },
+      recipe:
+        kind === 'audio' ? { type: 'audio', urls } : { type: 'file', urls },
     },
   ]
 }

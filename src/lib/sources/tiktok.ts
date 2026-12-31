@@ -37,7 +37,7 @@ export function tiktokItems(post: TikTokPost, kind: Kind): MediaItem[] {
 
   if (!post.play) return []
   if (kind === 'audio')
-    return [{ name, thumb, recipe: { type: 'mp3', urls: [post.play] } }]
+    return [{ name, thumb, recipe: { type: 'audio', urls: [post.play] } }]
   if (slides.length) {
     throw new UserError(
       'Postingan TikTok ini berisi foto, bukan video. Pilih Gambar atau MP3.'

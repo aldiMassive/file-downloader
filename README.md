@@ -42,8 +42,13 @@ butuh aturan rewrite `/_ig/*`, `/_fb/*`, dan `/_fbwatch/*` di hosting tersebut.
 
 - Hanya postingan publik. Story, akun privat, dan konten yang meminta login
   tidak bisa.
-- Video YouTube diambil dalam H.264, maksimal 1080p. Kualitas diturunkan bila
-  totalnya melebihi 600 MB.
+- Resolusi YouTube bisa dipilih dari 720p sampai 4K. Sampai 1080p memakai H.264;
+  2K dan 4K memakai AV1 atau VP9 karena YouTube tidak menyediakan H.264 di atas
+  1080p. Bila totalnya melebihi 2 GB, resolusi diturunkan dan keterangannya
+  ditampilkan.
+- Audio YouTube bisa dipilih: MP3 128, 192, atau 320 kbps, atau Asli (M4A) tanpa
+  konversi. Lossless tidak ditawarkan karena sumber di YouTube sendiri sudah
+  terkompresi, sekitar 130 kbps.
 - MP3 butuh browser dengan WebCodecs dan halaman yang dibuka lewat `localhost`
   atau HTTPS.
 - Bila satu platform tiba-tiba gagal, biasanya sumbernya berubah. Perbaikannya

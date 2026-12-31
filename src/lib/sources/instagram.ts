@@ -82,7 +82,7 @@ export function instagramItems(post: Media, kind: Kind): MediaItem[] {
         label: `Video ${i + 1}`,
         thumb: image,
         recipe:
-          kind === 'audio' ? { type: 'mp3', urls } : { type: 'file', urls },
+          kind === 'audio' ? { type: 'audio', urls } : { type: 'file', urls },
       },
     ]
   })

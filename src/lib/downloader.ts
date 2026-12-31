@@ -24,6 +24,7 @@ const EXTENSIONS: Record<string, string> = {
   'image/heic': 'heic',
   'video/mp4': 'mp4',
   'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
 }
 
 function toFile(blob: Blob, name: string): File {
@@ -49,11 +50,18 @@ export async function produce(
   // mediabunny hanya dimuat saat benar-benar perlu mengolah media.
   const media = import('./media')
 
-  if (recipe.type === 'mp3') {
+  if (recipe.type === 'audio') {
+    const { quality = 192_000 } = recipe
     const source = await download(recipe.urls, signal, step('Mengunduh audio'))
-    const { toMp3 } = await media
+    const { extractAudio } = await media
     return toFile(
-      await toMp3(source, name, signal, step('Mengubah ke MP3')),
+      await extractAudio(
+        source,
+        name,
+        quality,
+        signal,
+        step(quality === 'original' ? 'Menyiapkan M4A' : 'Mengubah ke MP3')
+      ),
       name
     )
   }
@@ -77,7 +85,15 @@ export async function produce(
   })
   report({ label: 'Menggabungkan video dan audio', ratio: null })
   const { mergeToMp4 } = await media
-  return toFile(await mergeToMp4(video, audio, signal), name)
+  return toFile(
+    await mergeToMp4(
+      video,
+      audio,
+      signal,
+      step('Menggabungkan video dan audio')
+    ),
+    name
+  )
 }
 
 export function save(file: File): void {

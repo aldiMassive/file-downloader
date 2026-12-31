@@ -31,7 +31,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 1.75rem;
-  max-inline-size: 38rem;
+  max-inline-size: 42rem;
   min-block-size: 100dvh;
   margin-inline: auto;
   padding: clamp(2.5rem, 16dvh, 10rem) 1.25rem 1.5rem;
@@ -142,6 +142,10 @@ button {
   display: grid;
   grid-template-columns: 10rem 1fr;
   gap: 0.75rem;
+}
+
+.fields:has(.field-quality) {
+  grid-template-columns: 9rem 9.5rem 1fr;
 }
 
 .field {
@@ -415,8 +419,16 @@ footer {
   white-space: nowrap;
 }
 
-@media (max-width: 30rem) {
+@media (max-width: 36rem) {
   .fields {
     grid-template-columns: 1fr;
+  }
+
+  .fields:has(.field-quality) {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .field-link {
+    grid-column: 1 / -1;
   }
 }

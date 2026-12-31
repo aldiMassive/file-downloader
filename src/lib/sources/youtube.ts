@@ -1,6 +1,12 @@
 import { request } from '../http'
+import { hasDiskStorage } from '../temp'
 import { fileName } from '../text'
-import { UserError, type MediaItem, type Resolver } from '../types'
+import {
+  UserError,
+  type AudioQuality,
+  type MediaItem,
+  type Resolver,
+} from '../types'
 
 /**
  * Invidious adalah frontend YouTube open source. Hanya instance yang secara resmi
@@ -9,8 +15,26 @@ import { UserError, type MediaItem, type Resolver } from '../types'
 const PRIMARY_INSTANCE = 'https://yt.chocolatemoo53.com'
 const INSTANCE_LIST = 'https://api.invidious.io/instances.json'
 
-/** Batas gabungan video + audio, karena penggabungan berlangsung di memori browser. */
-const MAX_MERGE_BYTES = 600 * 1024 * 1024
+/** Batas gabungan video + audio. Tanpa penyimpanan disk, semuanya harus muat di RAM. */
+const mergeLimit = () => (hasDiskStorage() ? 2048 : 600) * 1024 * 1024
+
+export const RESOLUTIONS = [
+  { height: 720, name: '720p' },
+  { height: 1080, name: '1080p' },
+  { height: 1440, name: '1440p (2K)' },
+  { height: 2160, name: '2160p (4K)' },
+]
+
+/**
+ * Audio di YouTube sudah terkompresi, sekitar 130 kbps. Karena itu tidak ada opsi
+ * lossless: hasilnya hanya file yang lebih besar dengan suara yang sama.
+ */
+export const AUDIO_QUALITIES: { value: AudioQuality; name: string }[] = [
+  { value: 128_000, name: '128 kbps' },
+  { value: 192_000, name: '192 kbps' },
+  { value: 320_000, name: '320 kbps' },
+  { value: 'original', name: 'Asli (M4A)' },
+]
 
 export interface Format {
   url: string
@@ -19,6 +43,7 @@ export interface Format {
   clen?: string
   bitrate?: string
   qualityLabel?: string
+  colorInfo?: { transferCharacteristics?: string }
 }
 
 interface VideoInfo {
@@ -90,30 +115,57 @@ const height = (f: Format) => Number.parseInt(f.qualityLabel ?? '0', 10)
 const size = (f: Format) => Number(f.clen ?? 0)
 const xtags = (f: Format) => new URL(f.url).searchParams.get('xtags') ?? ''
 
-/** AAC berbitrate tertinggi, mendahulukan suara asli dari hasil sulih suara atau DRC. */
-export function pickAudio(formats: Format[]): Format | undefined {
+/** Audio berbitrate tertinggi, mendahulukan suara asli dari hasil sulih suara atau DRC. */
+export function pickAudio(
+  formats: Format[],
+  container: 'mp4' | 'webm'
+): Format | undefined {
   const rank = (f: Format) =>
-    (/acont=dubbed/.test(xtags(f)) ? -2 : 0) + (/drc=1/.test(xtags(f)) ? -1 : 0)
+    (/acont=dubbed/.test(xtags(f)) ? -2 : 0) +
+    (/(drc|vb)=1/.test(xtags(f)) ? -1 : 0)
   return formats
-    .filter(f => f.type.startsWith('audio/mp4'))
+    .filter(f => f.type.startsWith(`audio/${container}`))
     .sort(
       (a, b) =>
         rank(b) - rank(a) || Number(b.bitrate ?? 0) - Number(a.bitrate ?? 0)
     )[0]
 }
 
-/** H.264 sampai 1080p: bisa diputar di semua perangkat tanpa codec tambahan. */
+/** H.264 paling luas dukungannya, tapi di YouTube hanya ada sampai 1080p. */
+const CODECS = ['avc1', 'av01', 'vp9']
+const codecRank = (f: Format) => CODECS.findIndex(c => f.type.includes(c))
+
+/** Warna HDR (kurva PQ atau HLG) terlihat pucat di layar dan pemutar biasa. */
+const isHdr = (f: Format) =>
+  /SMPTEST2084|ARIB_STD_B67/.test(f.colorInfo?.transferCharacteristics ?? '') ||
+  /vp9\.2|av01\.\d+\.\w+\.10/.test(f.type)
+
+/** Resolusi tertinggi sampai `maxHeight` yang ukurannya masih di bawah `maxBytes`. */
 export function pickVideo(
   formats: Format[],
-  audioBytes: number
-): Format | undefined {
+  maxHeight: number,
+  maxBytes: number
+): { format: Format; label: string } | undefined {
   const usable = formats
-    .filter(f => f.type.startsWith('video/mp4') && f.type.includes('avc1'))
-    .sort((a, b) => height(b) - height(a) || size(b) - size(a))
-  return usable.find(f => size(f) + audioBytes <= MAX_MERGE_BYTES)
+    .filter(f => f.type.startsWith('video/') && codecRank(f) >= 0)
+    .filter(f => !isHdr(f) && height(f) > 0 && height(f) <= maxHeight)
+    .sort(
+      (a, b) =>
+        height(b) - height(a) ||
+        codecRank(a) - codecRank(b) ||
+        size(b) - size(a)
+    )
+  const format = usable.find(f => size(f) <= maxBytes)
+  if (!format) return undefined
+
+  let label = format.qualityLabel!
+  if (height(format) < height(usable[0]))
+    label += `, karena ${usable[0].qualityLabel} terlalu besar untuk browser`
+  else if (height(format) < maxHeight) label += ', resolusi tertinggi video ini'
+  return { format, label }
 }
 
-export const resolveYoutube: Resolver = async (url, kind, signal) => {
+export const resolveYoutube: Resolver = async (url, kind, signal, options) => {
   const id = youtubeId(url)
   if (!id)
     throw new UserError(
@@ -141,7 +193,7 @@ export const resolveYoutube: Resolver = async (url, kind, signal) => {
   }
 
   const info = await videoInfo(id, signal)
-  const audio = pickAudio(info.adaptiveFormats)
+  const audio = pickAudio(info.adaptiveFormats, 'mp4')
   if (!audio)
     throw new UserError(
       'Audio video ini tidak tersedia. Siaran langsung baru bisa diunduh setelah selesai.'
@@ -150,11 +202,32 @@ export const resolveYoutube: Resolver = async (url, kind, signal) => {
   const item: MediaItem = {
     name: fileName(info.title, `youtube-${id}`),
     thumb,
-    recipe: { type: 'mp3', urls: [audio.url] },
+    recipe: { type: 'audio', urls: [audio.url] },
   }
-  if (kind === 'audio') return [item]
+  if (kind === 'audio') {
+    const quality = options.audioQuality
+    if (quality === 'original') {
+      const label = 'audio asli YouTube tanpa konversi'
+      return [
+        {
+          ...item,
+          label,
+          recipe: { type: 'audio', urls: [audio.url], quality },
+        },
+      ]
+    }
+    // Opus menyimpan rentang frekuensi lebih penuh daripada AAC di bitrate yang sama.
+    const opus = pickAudio(info.adaptiveFormats, 'webm')
+    const urls = [opus, audio].flatMap(f => f?.url ?? [])
+    const label = `${quality / 1000} kbps`
+    return [{ ...item, label, recipe: { type: 'audio', urls, quality } }]
+  }
 
-  const video = pickVideo(info.adaptiveFormats, size(audio))
+  const video = pickVideo(
+    info.adaptiveFormats,
+    options.maxHeight,
+    mergeLimit() - size(audio)
+  )
   if (!video)
     throw new UserError(
       'Video ini terlalu panjang untuk diproses di browser. Coba unduh MP3-nya saja.'
@@ -162,8 +235,8 @@ export const resolveYoutube: Resolver = async (url, kind, signal) => {
   return [
     {
       ...item,
-      label: video.qualityLabel,
-      recipe: { type: 'merge', video: video.url, audio: audio.url },
+      label: video.label,
+      recipe: { type: 'merge', video: video.format.url, audio: audio.url },
     },
   ]
 }
