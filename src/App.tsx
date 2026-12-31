@@ -153,8 +153,7 @@ export function App() {
                 setPlatform(event.target.value as PlatformId)
                 setLinkError('')
                 reset()
-              }}
-            >
+              }}>
               {PLATFORMS.map(({ id, name }) => (
                 <option key={id} value={id}>
                   {name}
@@ -208,8 +207,7 @@ export function App() {
             <button
               type="button"
               className="quiet"
-              onClick={() => task.current?.abort()}
-            >
+              onClick={() => task.current?.abort()}>
               Batalkan
             </button>
           </div>
@@ -231,8 +229,7 @@ export function App() {
               type="button"
               className="quiet"
               disabled={busy}
-              onClick={() => run(signal => saveItems(items, signal))}
-            >
+              onClick={() => run(signal => saveItems(items, signal))}>
               Unduh semua
             </button>
           </div>
@@ -243,8 +240,7 @@ export function App() {
                   type="button"
                   disabled={busy}
                   aria-label={`Unduh ${item.label}`}
-                  onClick={() => run(signal => saveItems([item], signal))}
-                >
+                  onClick={() => run(signal => saveItems([item], signal))}>
                   {item.thumb && (
                     <img
                       src={item.thumb}
@@ -278,8 +274,7 @@ export function App() {
                 <button
                   type="button"
                   className="quiet"
-                  onClick={() => save(file)}
-                >
+                  onClick={() => save(file)}>
                   Simpan lagi
                 </button>
               </li>
